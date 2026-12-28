@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FleetPulse - KM-Waechter</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#0f1720; --card:#17212c; --line:#243242; --text:#e6edf3; --mute:#8b9bb0;
+          --ok:#2ea66a; --due:#e5484d; --radar:#f5a524; --none:#6b7686; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font:14px/1.5 -apple-system,"Segoe UI",system-ui,sans-serif; }
+  main { max-width:1100px; margin:0 auto; padding:24px 16px 48px; }
+  h1 { margin:0; font-size:26px; }
+  h1 span { color:var(--radar); }
+  .sub { color:var(--mute); margin:2px 0 20px; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-bottom:20px; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+  .stat b { display:block; font-size:28px; }
+  .stat small { color:var(--mute); }
+  .toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:12px; }
+  .toolbar button { background:var(--card); color:var(--text); border:1px solid var(--line);
+                    border-radius:6px; padding:6px 12px; cursor:pointer; font:inherit; }
+  .toolbar button.on { border-color:var(--radar); color:var(--radar); }
+  .toolbar .sp { flex:1; }
+  .toolbar select { background:var(--card); color:var(--text); border:1px solid var(--line);
+                    border-radius:6px; padding:6px; font:inherit; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:10px; }
+  .car { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--ok);
+         border-radius:8px; padding:10px 12px; }
+  .car.due { border-left-color:var(--due); }
+  .car.radar { border-left-color:var(--radar); }
+  .car.no_reading { border-left-color:var(--none); }
+  .car .id { font-weight:600; display:flex; justify-content:space-between; }
+  .tag { font-size:11px; padding:1px 6px; border-radius:10px; background:var(--line); color:var(--mute); }
+  .car.due .tag { background:var(--due); color:#fff; }
+  .car.radar .tag { background:var(--radar); color:#1a1200; }
+  .bar { height:8px; background:var(--line); border-radius:4px; margin:8px 0 4px; overflow:hidden; position:relative; }
+  .bar i { display:block; height:100%; background:var(--ok); }
+  .car.due .bar i { background:var(--due); }
+  .car.radar .bar i { background:var(--radar); }
+  .bar u { position:absolute; top:0; bottom:0; width:2px; background:#fff; opacity:.6; }
+  .meta { color:var(--mute); font-size:12px; display:flex; justify-content:space-between; }
+  .legend { color:var(--mute); font-size:12px; margin-top:20px; }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin:0 4px 0 12px; }
+  #err { color:var(--due); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Fleet<span>Pulse</span></h1>
+  <p class="sub" id="rules">Loading the fleet...</p>
+  <p id="err"></p>
+
+  <section class="stats" id="stats"></section>
+
+  <div class="toolbar">
+    <button data-f="all" class="on">All</button>
+    <button data-f="due">Due (80% rule)</button>
+    <button data-f="radar">Radar (early warning)</button>
+    <button data-f="no_reading">No reading</button>
+    <span class="sp"></span>
+    <label>Sort
+      <select id="sort">
+        <option value="wear">Wear</option>
+        <option value="risk">Breakdown risk</option>
+        <option value="id">Car id</option>
+      </select>
+    </label>
+  </div>
+
+  <section class="grid" id="grid"></section>
+
+  <p class="legend">
+    <i style="background:var(--ok)"></i>OK
+    <i style="background:var(--due)"></i>Due: 80% rule
+    <i style="background:var(--radar)"></i>Radar: not due yet, but high breakdown risk
+    <i style="background:var(--none)"></i>No usable service reading
+  </p>
+</main>
+
+<script>
+let data = null, filter = "all";
+const $ = id => document.getElementById(id);
+
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+
+function renderStats() {
+  const s = data.summary;
+  const items = [
+    [s.count, "cars in the fleet"],
+    [s.due, "due for service"],
+    [s.radar_flags, "Radar early warnings"],
+    [s.average_wear + "%", "average wear"],
+    [s.no_reading, "no usable reading"],
+  ];
+  $("stats").innerHTML = items.map(([v, l]) => `<div class="stat"><b>${esc(v)}</b><small>${esc(l)}</small></div>`).join("");
+}
+
+function renderGrid() {
+  const key = $("sort").value;
+  let cars = data.cars.filter(c => filter === "all" || c.status === filter);
+  cars.sort((a, b) => key === "id" ? a.id.localeCompare(b.id) : (b[key] ?? -1) - (a[key] ?? -1));
+  const mark = data.rules.warn_at_percent;
+  $("grid").innerHTML = cars.map(c => {
+    const w = c.wear === null ? 0 : Math.min(c.wear, 100);
+    const tag = {ok:"OK", due:"DUE", radar:"RADAR", no_reading:"NO DATA"}[c.status];
+    return `<div class="car ${c.status}">
+      <div class="id">${esc(c.id)} <span class="tag">${tag}</span></div>
+      <div class="bar"><i style="width:${w}%"></i><u style="left:${mark}%"></u></div>
+      <div class="meta"><span>wear ${c.wear === null ? "n/a" : c.wear + "%"}</span><span>risk ${c.risk}</span></div>
+      <div class="meta"><span>${c.km_since_service.toLocaleString()} km since service</span></div>
+    </div>`;
+  }).join("") || "<p>No cars in this view.</p>";
+}
+
+document.querySelectorAll(".toolbar button").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".toolbar button").forEach(x => x.classList.remove("on"));
+  b.classList.add("on"); filter = b.dataset.f; renderGrid();
+});
+$("sort").onchange = renderGrid;
+
+fetch("/api/fleet").then(r => r.json()).then(d => {
+  data = d;
+  $("rules").textContent = `Service every ${d.rules.interval_km.toLocaleString()} km, warning at ${d.rules.warn_at_percent}% wear. ` +
+    `Radar weights: ${Object.entries(d.weights).map(([k, v]) => k + " " + Math.round(v * 100) + "%").join(", ")}.`;
+  renderStats(); renderGrid();
+}).catch(e => { $("err").textContent = "Could not load the fleet: " + e; });
+</script>
+</body>
+</html>

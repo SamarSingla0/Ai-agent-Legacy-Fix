@@ -95,7 +95,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/fleet":
             self.send_json(build_fleet())
         elif url.path == "/":
-            self.send_json({"app": "FleetPulse", "try": "/api/fleet"})
+            self.send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
         else:
             self.send_json({"error": "not found"}, 404)
 
