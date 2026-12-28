@@ -59,11 +59,13 @@ def build_fleet() -> dict:
     summary = fleet_summary([{k: c[k] for k in ("id", "odometer", "last_service_km") if k in c}
                              for c in cars])
     caught = [c for c in cars if c["status"] == "radar"]
+    quiet = [c for c in cars if c["status"] in ("ok", "radar")]   # cars the 80% rule did not flag
     summary.update({
         "average_wear": round(summary["average_wear"], 1),
         "no_reading": sum(c["status"] == "no_reading" for c in cars),
         "radar_flags": len(caught),
         "radar_hits": sum(c["broke_down"] for c in caught),
+        "quiet_rate": round(100 * sum(c["broke_down"] for c in quiet) / len(quiet)),
     })
     return {
         "rules": {"interval_km": SERVICE_INTERVAL_KM, "warn_at_percent": WARN_AT_PERCENT,
@@ -71,6 +73,35 @@ def build_fleet() -> dict:
         "weights": {k: round(v, 2) for k, v in weights.items()},
         "summary": summary,
         "cars": cars,
+    }
+
+
+def check_car(params: dict) -> dict:
+    """Run the real service rule and the risk score on one car typed into the page."""
+    odometer = int(params["odometer"][0])
+    daily = int(params.get("daily", ["0"])[0] or 0)
+    last_text = params.get("last", [""])[0]
+    car = {"id": "YOUR-CAR", "odometer": odometer}
+    if last_text != "":
+        car["last_service_km"] = int(last_text)
+    wear = car_wear(car)
+
+    df = pd.read_csv(HERE / analyze.HISTORY_FILE)
+    weights = analyze.pick_features(df)
+    risk = None
+    if wear is not None and daily > 0:
+        km_since = odometer - car["last_service_km"]
+        # percentile of this car against the 120 known cars, same weights as the fleet score
+        risk = round(100 * sum(
+            float((df[col] <= value).mean()) * w
+            for col, w, value in ((c, w, {"km_since_service": km_since, "avg_daily_km": daily}[c])
+                                  for c, w in weights.items())))
+    return {
+        "wear": None if wear is None else round(wear, 1),
+        "due": needs_service(car),
+        "risk": risk,
+        "radar": risk is not None and risk >= RADAR_RISK,
+        "note": "no last-service reading: cannot judge wear" if wear is None else "",
     }
 
 
@@ -94,6 +125,11 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if url.path == "/api/fleet":
             self.send_json(build_fleet())
+        elif url.path == "/api/check":
+            try:
+                self.send_json(check_car(parse_qs(url.query)))
+            except (KeyError, ValueError):
+                self.send_json({"error": "odometer must be a number"}, 400)
         elif url.path == "/":
             self.send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
         else:
